@@ -1,0 +1,13 @@
+# generated media / run artifacts
+output/
+lines/
+audio/
+__pycache__/
+*.log
+_backup*/
+*.wav
+*.mp4
+
+# local secrets / credentials
+config/publish_credentials.json
+config/pexels_key.txt

@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Struja episode at 07:00 Europe/Belgrade
+
+[Timer]
+OnCalendar=*-*-* 07:00:00 Europe/Belgrade
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

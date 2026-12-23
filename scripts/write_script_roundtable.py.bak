@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""
+Script writer for the Struja channel.
+Takes a story (from news/stories/latest.json) and produces a 3-character
+Serbian roundtable dialogue as JSON: [{"speaker": "...", "text": "..."}, ...]
+
+Uses the local llama-server (OpenAI-compatible) for autonomous generation.
+A hand-written dialogue can be supplied instead with --input.
+
+Usage:
+    python3 write_script.py                 # pick top story, generate via llama
+    python3 write_script.py --story-index 2 # pick a specific story
+    python3 write_script.py --input my.json # use a provided dialogue JSON
+"""
+import argparse
+import json
+import os
+import re
+import sys
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+VF = os.path.dirname(HERE)
+STORIES = os.path.join(VF, "news", "stories", "latest.json")
+OUT_DIR = os.path.join(VF, "output", "scripts")
+LLAMA = os.environ.get("LLAMA_URL", "http://localhost:8080")
+MODEL = os.environ.get("LLAMA_MODEL", "qwen4-35b-a3b-uncensored")
+
+SYSTEM_PROMPT = """Ti si scenarioista za balkanski YouTube/TikTok kanal "Struja" o veštačkoj inteligenciji i elektromobilima.
+
+Kanal vodi TRINOG ČASOPISNA TIMA (bez lica, samo glasovi):
+- Voditelj: otvara upečatljivim hakom, drži tempo, zatvara pozivom na akciju. Kratke rečenice, energično.
+- Analitičarka: brojevi, specifikacije, cene, "šta to znači za tvoj džep". Precizno, mirno.
+- Dopisnik: skepticiki provajer hypa, prizemljuje priču u balkansku realnost (cene kod nas, naši putevi, naša klima). IRCANIJ ton.
+
+PRAVILA:
+- Poni Serbian (latinica), razgovorni, naturalno. Bez formalnih izreka.
+- 8 do 12 redosleda ukupno. Svaki red je 1 do 2 rečenice (max ~20 reči) — kratko, jer se renders u odeljcima.
+- Struktura: Voditelj hak (1 red) -> izmena (2-3 reda) -> Analitičarka brojevi (2-3 reda) -> Dopisnik prizemljenje (2-3 reda) -> zaključak/hak (1-2 reda).
+- NE izmišljaj činjenice. Koristi samo informacije iz naslova/summary. Ako nedostaje, opštenito govori.
+
+Izdaj ISKLJUČIVO JSON, bez ikakvog drugog teksta, u obliku:
+[{"speaker": "host", "text": "..."}, {"speaker": "analyst", "text": "..."}, ...]
+speaker mora biti tačno: host, analyst, ili corr."""
+
+
+def http_post_json(url, payload, timeout=120):
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url, data=data,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def extract_json(text):
+    """Pull dialogue objects out of a possibly-noisy or truncated response.
+    Collects every complete {...} object that has a speaker+text pair, so a
+    truncated tail doesn't discard the whole result."""
+    text = re.sub(r"```(?:json)?", "", text)
+    objects = []
+    # scan for balanced {...} blocks
+    depth = 0
+    start = -1
+    for i, ch in enumerate(text):
+        if ch == "{":
+            if depth == 0:
+                start = i
+            depth += 1
+        elif ch == "}":
+            if depth > 0:
+                depth -= 1
+                if depth == 0 and start != -1:
+                    chunk = text[start:i + 1]
+                    try:
+                        obj = json.loads(chunk)
+                    except json.JSONDecodeError:
+                        obj = None
+                    if isinstance(obj, dict) and "speaker" in obj and "text" in obj:
+                        objects.append(obj)
+                    start = -1
+    if objects:
+        return objects
+    # fallback: whole-array parse
+    start = text.find("[")
+    end = text.rfind("]")
+    if start != -1 and end > start:
+        candidate = text[start:end + 1]
+        for attempt in (candidate, re.sub(r",\s*([}\]])", r"\1", candidate)):
+            try:
+                parsed = json.loads(attempt)
+                if isinstance(parsed, list):
+                    return parsed
+            except json.JSONDecodeError:
+                continue
+    return None
+
+
+def generate_via_llama(story):
+    user_prompt = (
+        f"Naslov: {story['title']}\n"
+        f"Izvor: {story['source']}\n"
+        f"Sadržaj: {story.get('summary', '')[:600]}\n\n"
+        f"Napiši roundtable scenario za ovu priču."
+    )
+    payload = {
+        "model": MODEL,
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": user_prompt},
+        ],
+        "temperature": 0.7,
+        "max_tokens": 2000,
+    }
+    resp = http_post_json(f"{LLAMA}/v1/chat/completions", payload)
+    content = resp["choices"][0]["message"]["content"]
+    dialogue = extract_json(content)
+    # if truncated, retry once asking for fewer lines
+    if dialogue is None:
+        print("  [retry] truncated output, retrying with tighter scope...")
+        payload["messages"].append({"role": "user", "content": "Kratko: max 8 redosleda, samo JSON."})
+        payload["max_tokens"] = 1200
+        resp = http_post_json(f"{LLAMA}/v1/chat/completions", payload)
+        content = resp["choices"][0]["message"]["content"]
+        dialogue = extract_json(content)
+    return dialogue, content
+
+
+def validate(dialogue, team_ids):
+    if not isinstance(dialogue, list) or not dialogue:
+        return False, "not a non-empty list"
+    for i, line in enumerate(dialogue):
+        if not isinstance(line, dict):
+            return False, f"line {i} not an object"
+        if line.get("speaker") not in team_ids:
+            return False, f"line {i} bad speaker {line.get('speaker')!r}"
+        if not line.get("text", "").strip():
+            return False, f"line {i} empty text"
+        if len(line["text"]) > 240:
+            # trim overly long lines to stay in the safe TTS zone
+            line["text"] = line["text"][:237].rsplit(" ", 1)[0] + "..."
+    return True, "ok"
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--story-index", type=int, default=0)
+    ap.add_argument("--input", help="use a provided dialogue JSON file instead of generating")
+    ap.add_argument("--out", help="output JSON path")
+    args = ap.parse_args()
+
+    os.makedirs(OUT_DIR, exist_ok=True)
+    team = json.load(open(os.path.join(VF, "config", "team.json"), encoding="utf-8"))
+    team_ids = [t["id"] for t in team["team"]]
+
+    if args.input:
+        dialogue = json.load(open(args.input, encoding="utf-8"))
+        story_title = "manual"
+        raw = None
+    else:
+        if not os.path.exists(STORIES):
+            print("No stories found. Run fetch_news.py first.", file=sys.stderr)
+            sys.exit(1)
+        stories = json.load(open(STORIES, encoding="utf-8"))["stories"]
+        if args.story_index >= len(stories):
+            args.story_index = 0
+        story = stories[args.story_index]
+        print(f"Story: {story['title']}")
+        print(f"Generating dialogue via llama ({MODEL})...")
+        dialogue, raw = generate_via_llama(story)
+        story_title = story["title"]
+        if dialogue is None:
+            print("Model did not return valid JSON. Raw output:\n", raw, file=sys.stderr)
+            sys.exit(2)
+
+    ok, msg = validate(dialogue, team_ids)
+    if not ok:
+        print(f"Validation failed: {msg}", file=sys.stderr)
+        sys.exit(3)
+
+    out_path = args.out or os.path.join(OUT_DIR, "latest_dialogue.json")
+    payload = {
+        "story_title": story_title,
+        "team": team_ids,
+        "lines": dialogue,
+        "line_count": len(dialogue),
+    }
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2)
+    print(f"Wrote {len(dialogue)} lines -> {out_path}")
+    for line in dialogue:
+        print(f"  [{line['speaker']:8}] {line['text']}")
+
+
+if __name__ == "__main__":
+    main()

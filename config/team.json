@@ -1,0 +1,61 @@
+{
+  "channel": {
+    "name": "Struja",
+    "tagline": "AI i elektromobili — Balkan verzija",
+    "language": "sr",
+    "format": "monologue"
+  },
+  "team": [
+    {
+      "id": "host",
+      "name": "Voditelj",
+      "role": "opens with the hook, keeps pace, closes with CTA",
+      "voice": "sr-RS-NicholasNeural",
+      "color": "#e8482b",
+      "gender_hint": "male",
+      "rate": "+6%",
+      "pitch": "+0Hz",
+      "omnivoice_voice": "alloy"
+    },
+    {
+      "id": "analyst",
+      "name": "Analitičarka",
+      "role": "numbers, specs, prices, what it means for your wallet",
+      "voice": "sr-RS-SophieNeural",
+      "color": "#2b7de8",
+      "gender_hint": "female",
+      "rate": "+0%",
+      "pitch": "+0Hz",
+      "omnivoice_voice": "alloy"
+    },
+    {
+      "id": "corr",
+      "name": "Dopisnik",
+      "role": "ironic skeptic, grounds the story in Balkan reality",
+      "voice": "sr-RS-NicholasNeural",
+      "color": "#2bb35a",
+      "gender_hint": "male",
+      "rate": "-4%",
+      "pitch": "-12Hz",
+      "omnivoice_voice": "alloy"
+    }
+  ],
+  "video": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "max_seconds": 60,
+    "caption_font": "Montserrat",
+    "headline_font": "Montserrat",
+    "encode_threads": 4
+  },
+  "tts": {
+    "engine": "edge",
+    "fallback_engine": "omnivoice",
+    "backend": "http://localhost:3900",
+    "max_line_chars": 220,
+    "pause_between_lines_ms": 300,
+    "cooldown_between_lines_ms": 1200,
+    "_notes": "engine: edge (real sr-RS voices, online, no CPU load) | omnivoice (local, crash-sensitive). fallback is only used if the OmniVoice backend is already running. corr alt voice to try: bs-BA-GoranNeural"
+  }
+}

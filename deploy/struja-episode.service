@@ -1,0 +1,13 @@
+[Unit]
+Description=Struja — produce and publish one daily episode
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/steva/Documents/LocalAI/videofactory
+ExecStart=/home/steva/Documents/LocalAI/videofactory/run_episode.sh
+# keep the box responsive and the CPU load moderate (crash-prone platform)
+Nice=10
+CPUQuota=600%
+TimeoutStartSec=45min
